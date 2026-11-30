@@ -1,0 +1,11 @@
+<launch>
+  <!-- 只读订阅泊车话题，独立于规划/控制进程启动。 -->
+  <arg name="output_dir" default="$(find parking_monitor)/../../../logs/parking_monitor"/>
+  <arg name="auto_record" default="true"/>
+  <arg name="acceleration_source" default="speed_derivative"/>
+  <arg name="acceleration_window" default="0.2"/>
+  <arg name="wheel_base" default="4.0752487613"/>
+  <arg name="steering_ratio" default="1.0"/>
+  <node pkg="parking_monitor" type="parking_dashboard.py" name="parking_monitor" output="screen"
+        args="--output-dir &quot;$(arg output_dir)&quot; --auto-record $(arg auto_record) --acceleration-source $(arg acceleration_source) --acceleration-window $(arg acceleration_window) --wheel-base $(arg wheel_base) --steering-ratio $(arg steering_ratio)"/>
+</launch>
