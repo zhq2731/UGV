@@ -6,7 +6,7 @@
 后续正常规划接入及预算/回退见 [LIOM_STAGE5.md](LIOM_STAGE5.md)，运行默认关闭。
 
 本阶段当时仅增加独立优化接口和离线检查，未接入正常规划、仿真执行或实车下发。
-`OPEN_SPACE_BUILD_LIOM` 默认仍为 OFF。第二阶段的无障碍接口与绘图入口保留；
+当前 LIOM 已始终随规划器构建。第二阶段的无障碍接口与绘图入口保留；
 原绘图仍是无障碍示例，不会自动展示本阶段的栅格测试。
 
 ## 输入输出与约束
@@ -81,7 +81,7 @@ source /opt/ros/noetic/setup.bash
 source /home/zhq/UGV/devel/setup.bash
 liom_check_dir=$(mktemp -d /tmp/ugv-liom-grid-XXXXXX)
 cmake -S /home/zhq/UGV/src/planning/open_space_planner -B "$liom_check_dir" \
-  -DOPEN_SPACE_BUILD_LIOM=ON -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release
+  -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release
 cmake --build "$liom_check_dir" --target liom_segment_check liom_grid_check -j2
 export LD_LIBRARY_PATH="$liom_check_dir/devel/lib:$LD_LIBRARY_PATH"
 (cd "$liom_check_dir" && ctest -R '^liom_(segment|grid)_check$' --output-on-failure)

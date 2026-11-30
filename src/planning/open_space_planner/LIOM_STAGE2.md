@@ -4,7 +4,7 @@
 
 本阶段仅建立优化核心与 UGV 输入输出适配。没有接入正常规划下发流程，
 没有地图、安全走廊或碰撞约束，不能直接用于有障碍场景或实车。
-默认 `OPEN_SPACE_BUILD_LIOM=OFF`，原工程不新增 IPOPT/ADOL-C 构建依赖。
+本节保留当时的接口边界；当前 LIOM 已始终随规划器构建，需要 IPOPT/ADOL-C 开发依赖。
 
 ## 接口与适配
 
@@ -36,7 +36,7 @@ ADOL-C 使用串行锁保护本模块的 tape；模块目前不支持并发求�
 ## 编译和简单检查
 
 需要已有可用的 UGV 消息与依赖构建，以及 IPOPT（含 MUMPS）、ADOL-C 开发库。
-这些是可选模块的额外依赖，没有自动下载或安装。
+这些是规划器的必要构建依赖，没有自动下载或安装。
 
 为了不覆盖正常仿真的 build/devel，建议独立构建：
 
@@ -45,7 +45,7 @@ source /opt/ros/noetic/setup.bash
 source /home/zhq/UGV/devel/setup.bash
 liom_build_dir=$(mktemp -d /tmp/ugv-liom-check-XXXXXX)
 cmake -S /home/zhq/UGV/src/planning/open_space_planner -B "$liom_build_dir" \
-  -DOPEN_SPACE_BUILD_LIOM=ON -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release
+  -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release
 cmake --build "$liom_build_dir" --target liom_segment_check -j2
 # 必须优先加载本次构建的库，避免混入旧 UGV 动态库。
 export LD_LIBRARY_PATH="$liom_build_dir/devel/lib:$LD_LIBRARY_PATH"

@@ -17,7 +17,7 @@ for arg in "$@"; do
 done
 echo "独立构建与结果目录：$liom_demo_dir"
 if ! cmake -S "$liom_package_dir" -B "$liom_demo_dir/build" \
-    -DOPEN_SPACE_BUILD_LIOM=ON -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release \
+    -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release \
     > "$liom_demo_dir/build.log" 2>&1 || \
    ! cmake --build "$liom_demo_dir/build" --target liom_visualization_demo -j2 \
     >> "$liom_demo_dir/build.log" 2>&1; then

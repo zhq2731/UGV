@@ -6,28 +6,28 @@
 
 ## 启用方式
 
-编译 `OPEN_SPACE_BUILD_LIOM=ON`，并在 `openspace.yaml` 设置 `liom_enabled: true`。
-默认编译与运行开关均关闭；不安装新依赖。仅新增两项 YAML 参数：
+LIOM 始终随规划器编译，构建需要 IPOPT（含 MUMPS）和 ADOL-C 开发库。
+运行时由实际加载的车辆 YAML 或同名 ROS 私有参数控制：
 
-- `liom_enabled: false`：启用优化；同名 ROS 私有参数可由 launch 覆盖。
+- `liom_enabled: true`：启用优化；设为 `false` 关闭，未配置时也关闭。同名 ROS 私有参数可由 launch 覆盖。
 - `liom_time_budget_ms: 1000.0`：一次完整多段优化的墙钟预算；同名私有参数可覆盖。
 
-编译关闭时不会链接 IPOPT/ADOL-C；若误请求启用，明确警告并保持原搜索模式。
-修改开关后需重启 planner，运行参数不是每帧热更新。
+不再提供独立的编译开关；缺少构建依赖时会明确报错。
+修改运行开关后需重启 planner，运行参数不是每帧热更新。
 
 实际使用前同时重编优化库和外层 `planner`（头文件新增成员，不能只替换旧节点所加载的库）：
 
 ```bash
 cd /home/zhq/UGV
 source /opt/ros/noetic/setup.bash
-catkin_make open_space_planner planner simulate trajectory_follower -DOPEN_SPACE_BUILD_LIOM=ON -DPYTHON_EXECUTABLE=/usr/bin/python3 -j2
+catkin_make open_space_planner planner simulate trajectory_follower -DPYTHON_EXECUTABLE=/usr/bin/python3 -j2
 source devel/setup.bash
 ```
 
 然后将 `src/planning/open_space_planner/param/openspace.yaml` 的 `liom_enabled` 改为 `true`，
 沿用 `roslaunch launch_node open-space-parking-simulate.launch`。
 第1项当时未覆盖 UGV 原有 build/devel，也未启动闭环；第2项已重编并验证闭环。
-默认运行开关仍为 false，闭环检查入口通过私有参数启用，不修改全局 YAML。
+当前通用 `openspace.yaml` 和 CARLA 专用 `openspace_carla_cybertruck.yaml` 均已启用优化。闭环检查入口可通过私有参数独立覆盖。
 
 ## 实际运行路径
 
@@ -76,7 +76,7 @@ IPOPT 在迭代回调中协作终止，各阶段及交付输出前也检查截�
 - 隔离 ROS master `127.0.0.1:11473` 上真实 `implement()` 七项检查全部通过（`failures=0`）。
   直行优化被采用；极小预算下安全初值原样回退；原扫掠不安全的绕障初值改为停车输出；
   紧贴墙导致建框失败但原扫掠安全时正确回退；缓存换挡正常；前进/倒车运动中先制动且方向正确。
-- `OPEN_SPACE_BUILD_LIOM=OFF` 的原规划库构建通过，不链接 IPOPT/ADOL-C。
+- 历史验证中，不链接优化依赖的原规划库构建通过；当前已取消该构建模式。
 - 主 planner 构建仍有原 `reference_line_info.cc:145` 的缺少返回值警告，本项未修改道路规划代码。
 
 完整源码副本、构建、ROS 日志：`/tmp/ugv-liom-runtime-bLLiRf`；其中 `planner-check.log`
@@ -116,7 +116,7 @@ IPOPT 在迭代回调中协作终止，各阶段及交付输出前也检查截�
 绕障场景添加中心 (6,0)、长 2 m、宽 4 m 的矩形障碍。
 
 本轮已在 UGV 原 build/devel 重编 open_space_planner、planner、simulate、
-trajectory_follower 及三个回归检查；编译缓存 OPEN_SPACE_BUILD_LIOM=ON。
+trajectory_follower 及三个回归检查；构建包含 LIOM 优化库。
 openspace.yaml 的 liom_enabled 仍为 false，只有检查 launch 私有参数启用优化。
 未安装或下载新依赖。
 

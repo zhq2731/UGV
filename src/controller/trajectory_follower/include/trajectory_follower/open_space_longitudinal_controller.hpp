@@ -134,6 +134,8 @@ private:
    */
   double throttle2D(
     bool is_forward, double speed, double drive_accel) const;
+  /** @brief 当前速度下零油门、零制动的实测沿行驶方向减速度。 */
+  double carlaCoastDeceleration(bool is_forward, double speed) const;
   /** @brief 获取本周期实际时间间隔；异常间隔回退到配置的标称控制周期。 */
   double controlPeriod();
   /** @brief 解析纵控后端名称；未知名称保持禁用。 */
@@ -145,6 +147,8 @@ private:
   double vehicle_standstill_deceleration_{0.9};
   // 轨迹参考生成参数。
   double lookahead_distance_{0.5};
+  // CARLA 按实际车速乘预瞄时间生成距离，lookahead_distance_ 仅作为上限。
+  double carla_velocity_preview_time_{0.1};
   // 前进、倒车独立速度闭环参数，便于后续针对不同传动特性分别标定。
   double forward_speed_kp_{1.5};
   double forward_speed_ki_{0.0};
@@ -166,11 +170,11 @@ private:
   double carla_reverse_brake_deceleration_gain_{6.0};
   double carla_forward_brake_offset_{0.15};
   double carla_reverse_brake_offset_{0.15};
-  double carla_acceleration_deadband_{0.06};
-  // 油门↔刹车混合区宽度 (m/s²)，"错开"逻辑：减速需求在死区后前半段只
-  // 松油门（油门渐隐、刹车=0），后半段油门已归0、刹车渐入——油门刹车
-  // 分时输出，模拟"先松油门、不够再刹车"。0 表示退化为纯硬切换。
-  double carla_throttle_brake_blend_{0.4};
+  // 正常低速跟踪退出弱制动，最终停车和距离保护仍允许直接制动。
+  double carla_brake_release_speed_{0.0};
+  double carla_brake_full_speed_{0.0};
+  double carla_forward_terminal_deceleration_{1.0};
+  double carla_reverse_terminal_deceleration_{1.0};
   // 油门低通滤波截止频率 (Hz)：平滑油门输出，抑制倒车大转向时实际速度 v
   // 的物理波动经速度环放大导致的油门高频波动。0 表示禁用。
   double throttle_lpf_cutoff_hz_{5.0};
@@ -182,11 +186,14 @@ private:
   // 前进实际停车减速度（刹车标定 B=0.08 时 D≈1.1~1.2，取 1.1）。
   // 用于前进停车距离估算与制动包络，避免"刹停过早→停不到终点→再启动"。
   double forward_stop_deceleration_{1.1};
-  // 2D 油门标定表（2026-08-04）：T_hold(v) + a/G。
+  // 速度保持标定与动态增益：T_hold(v) + a/G。
   std::vector<double> forward_throttle_speed_table_;
   std::vector<double> forward_throttle_hold_table_;
   std::vector<double> reverse_throttle_speed_table_;
   std::vector<double> reverse_throttle_hold_table_;
+  // 与对应方向油门速度表共享速度坐标，取值为正的滑行减速度。
+  std::vector<double> forward_coast_deceleration_table_;
+  std::vector<double> reverse_coast_deceleration_table_;
   double forward_throttle_gain_{8.0};
   double reverse_throttle_gain_{5.75};
 

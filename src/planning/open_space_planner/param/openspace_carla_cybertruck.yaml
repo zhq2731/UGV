@@ -30,6 +30,10 @@ reversing_penalty: 3.0
 gear_switch_penalty: 5.0
 shot_distance: 25.0
 
+# 搜索分段后执行 LIOM 多段轨迹优化；一次优化的总时间预算为 1000 ms。
+liom_enabled: true
+liom_time_budget_ms: 1000.0
+
 # 单段结束与最终目标判定阈值。
 segment_end_position_tolerance: 0.20
 segment_end_heading_tolerance: 0.15

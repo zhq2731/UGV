@@ -78,6 +78,19 @@ target_link_libraries(trajectory_follower
 
 add_dependencies(trajectory_follower ${catkin_EXPORTED_TARGETS} )
 
+if(CATKIN_ENABLE_TESTING)
+  find_package(rostest REQUIRED)
+  find_package(rosbag REQUIRED)
+  # 检查只在 rostest 的独立 Master 中调用控制器，不发布车辆控制话题。
+  add_rostest_gtest(carla_longitudinal_check test/carla_longitudinal_check.test
+    test/carla_longitudinal_check.cpp
+    src/open_space_longitudinal_controller.cpp
+    src/zhito_parking_longitudinal_controller.cpp)
+  target_include_directories(carla_longitudinal_check PRIVATE ${rosbag_INCLUDE_DIRS})
+  target_link_libraries(carla_longitudinal_check ${catkin_LIBRARIES} ${rosbag_LIBRARIES} yaml-cpp)
+  add_dependencies(carla_longitudinal_check ${catkin_EXPORTED_TARGETS})
+endif()
+
 
 install(
   TARGETS trajectory_follower 
@@ -85,6 +98,9 @@ install(
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
+
+catkin_install_python(PROGRAMS scripts/carla_low_speed_calibration.py
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION})
 
 install(
   DIRECTORY launch/

@@ -59,6 +59,25 @@ double jerkLimitedStoppingDistance(
     (2.0 * max_deceleration);
 }
 
+bool validTable(const std::vector<double> &x, const std::vector<double> &y)
+{
+  if (x.size() < 2 || x.size() != y.size()) return false;
+  for (std::size_t i = 0; i < x.size(); ++i) {
+    if (!std::isfinite(x[i]) || !std::isfinite(y[i]) || x[i] < 0.0 || y[i] < 0.0 ||
+      (i > 0 && x[i] <= x[i - 1])) return false;
+  }
+  return true;
+}
+
+double tableValue(const std::vector<double> &x, const std::vector<double> &y, double value)
+{
+  if (value <= x.front()) return y.front();
+  if (value >= x.back()) return y.back();
+  const std::size_t end = std::upper_bound(x.begin(), x.end(), value) - x.begin();
+  const double ratio = (value - x[end - 1]) / (x[end] - x[end - 1]);
+  return y[end - 1] + ratio * (y[end] - y[end - 1]);
+}
+
 }  // namespace
 
 OpenSpaceLongitudinalController::OpenSpaceLongitudinalController(
@@ -72,6 +91,8 @@ OpenSpaceLongitudinalController::OpenSpaceLongitudinalController(
 
   node.param<double>(
     "open_space_lookahead_distance", lookahead_distance_, 0.5);
+  node.param<double>(
+    "open_space_carla_velocity_preview_time", carla_velocity_preview_time_, 0.1);
   node.param<double>(
     "open_space_throttle_lpf_cutoff_hz", throttle_lpf_cutoff_hz_, 5.0);
   node.param<double>(
@@ -95,9 +116,8 @@ OpenSpaceLongitudinalController::OpenSpaceLongitudinalController(
   node.param<double>(
     "open_space_standstill_deceleration",
     vehicle_standstill_deceleration_, 0.9);
-  // 前进/倒车独立的执行器标定模型（2026-08 精简：移除旧共用参数兼容读取）。
-  // 油门：T(v,a)=T_hold(v)+a/G，2D 表优先，表缺失回退仿射模型；
-  // 刹车：D=G_b*B-offset。前进倒车传动差异大，故独立标定。
+  // 前进/倒车分别标定：油门使用速度保持表及动态增益，制动只补足滑行
+  // 基线之外的减速度。低速非线性制动区另由速度范围与末端包络处理。
   node.param<double>(
     "open_space_carla_forward_throttle_acceleration_gain",
     carla_forward_throttle_acceleration_gain_, 3.0);
@@ -122,14 +142,12 @@ OpenSpaceLongitudinalController::OpenSpaceLongitudinalController(
   node.param<double>(
     "open_space_carla_reverse_brake_offset",
     carla_reverse_brake_offset_, 0.15);
-  node.param<double>(
-    "open_space_carla_acceleration_deadband",
-    carla_acceleration_deadband_, 0.02);
-  // 油门↔刹车混合区宽度：a 越过死区后的一段区间内油门渐隐、刹车渐入，
-  // 消除"1帧油门突降"的分支硬切换。设为 0 则退化为纯硬切换行为。
-  node.param<double>(
-    "open_space_carla_throttle_brake_blend",
-    carla_throttle_brake_blend_, 0.15);
+  node.param<double>("open_space_carla_brake_release_speed", carla_brake_release_speed_, 0.0);
+  node.param<double>("open_space_carla_brake_full_speed", carla_brake_full_speed_, 0.0);
+  node.param<double>("open_space_carla_forward_terminal_deceleration",
+    carla_forward_terminal_deceleration_, max_deceleration_);
+  node.param<double>("open_space_carla_reverse_terminal_deceleration",
+    carla_reverse_terminal_deceleration_, max_deceleration_);
   node.param<double>(
     "open_space_carla_stop_brake_pedal",
     carla_stop_brake_pedal_, 20.0);
@@ -154,24 +172,28 @@ OpenSpaceLongitudinalController::OpenSpaceLongitudinalController(
   node.getParam(
     "open_space_carla_reverse_throttle_hold_table",
     reverse_throttle_hold_table_);
+  node.getParam("open_space_carla_forward_coast_deceleration_table",
+    forward_coast_deceleration_table_);
+  node.getParam("open_space_carla_reverse_coast_deceleration_table",
+    reverse_coast_deceleration_table_);
   node.param<double>(
     "open_space_carla_forward_throttle_gain",
     forward_throttle_gain_, 8.0);
   node.param<double>(
     "open_space_carla_reverse_throttle_gain",
     reverse_throttle_gain_, 5.75);
-  if (forward_throttle_speed_table_.size() != forward_throttle_hold_table_.size() ||
-      forward_throttle_speed_table_.empty()) {
+  if (!validTable(forward_throttle_speed_table_, forward_throttle_hold_table_)) {
     forward_throttle_speed_table_.clear();
     forward_throttle_hold_table_.clear();
   }
-  if (reverse_throttle_speed_table_.size() != reverse_throttle_hold_table_.size() ||
-      reverse_throttle_speed_table_.empty()) {
+  if (!validTable(reverse_throttle_speed_table_, reverse_throttle_hold_table_)) {
     reverse_throttle_speed_table_.clear();
     reverse_throttle_hold_table_.clear();
   }
 
   lookahead_distance_ = std::max(0.0, lookahead_distance_);
+  carla_velocity_preview_time_ = std::isfinite(carla_velocity_preview_time_) ?
+    std::max(0.0, carla_velocity_preview_time_) : 0.1;
   speed_integral_limit_ = std::max(0.0, speed_integral_limit_);
   max_acceleration_ = std::max(1.0e-3, max_acceleration_);
   max_deceleration_ = std::max(1.0e-3, max_deceleration_);
@@ -189,8 +211,19 @@ OpenSpaceLongitudinalController::OpenSpaceLongitudinalController(
     std::max(1.0e-3, carla_forward_brake_deceleration_gain_);
   carla_reverse_brake_deceleration_gain_ =
     std::max(1.0e-3, carla_reverse_brake_deceleration_gain_);
-  carla_acceleration_deadband_ = std::max(0.0, carla_acceleration_deadband_);
-  carla_throttle_brake_blend_ = std::max(0.0, carla_throttle_brake_blend_);
+  if (!validTable(forward_throttle_speed_table_, forward_coast_deceleration_table_)) {
+    forward_coast_deceleration_table_.clear();
+  }
+  if (!validTable(reverse_throttle_speed_table_, reverse_coast_deceleration_table_)) {
+    reverse_coast_deceleration_table_.clear();
+  }
+  carla_brake_release_speed_ = std::max(0.0, carla_brake_release_speed_);
+  carla_brake_full_speed_ = std::max(carla_brake_release_speed_ + 1.0e-3,
+    carla_brake_full_speed_);
+  carla_forward_terminal_deceleration_ = clampValue(
+    carla_forward_terminal_deceleration_, 0.01, max_deceleration_);
+  carla_reverse_terminal_deceleration_ = clampValue(
+    carla_reverse_terminal_deceleration_, 0.01, max_deceleration_);
   carla_stop_brake_pedal_ =
     clampValue(carla_stop_brake_pedal_, 0.0, 100.0);
   stop_speed_tolerance_ = std::max(0.0, stop_speed_tolerance_);
@@ -307,9 +340,11 @@ bool OpenSpaceLongitudinalController::computeCarlaPedalCommand(
   }
 
   const double current_velocity = currentSignedVelocity(input);
+  const double dt = controlPeriod();
   const double acceleration_command = computeAccelerationCommand(
     reference.target_velocity, current_velocity,
-    reference.remaining_distance, reference.requests_stop, controlPeriod());
+    reference.remaining_distance, reference.requests_stop, dt,
+    reference.target_acceleration);
   const double direction =
     input.trajectory_data.is_forward_shift ? 1.0 : -1.0;
   // 倒车加速时a_cmd为负，乘档位方向后仍得到正的沿行驶方向加速度；
@@ -325,54 +360,35 @@ bool OpenSpaceLongitudinalController::computeCarlaPedalCommand(
 
   double throttle = 0.0;
   double brake = 0.0;
+  // 段首允许 v=0、a>0 的规划起步；只有零速且不请求起步加速才保持制动。
   const bool target_stopped =
-    std::fabs(reference.target_velocity) <= 1.0e-3;
+    std::fabs(reference.target_velocity) <= 1.0e-3 &&
+    direction * reference.target_acceleration <= 0.0;
   const bool vehicle_stopped =
     std::fabs(current_velocity) <= stop_speed_tolerance_;
   if (target_stopped && vehicle_stopped) {
     // 末端停稳后维持行车制动，下一周期控制状态机会转入SEGMENT_END_HOLD。
     brake = carla_stop_brake_pedal_ / 100.0;
-  } else if (drive_direction_acceleration <
-    -carla_acceleration_deadband_)
-  {
-    // 需要沿行驶方向减速 → 使用制动分支（主要停车手段，不再依赖滑行）。
-    // 制动模型给出请求减速度之上的附加制动力；offset 取较小值（弱滑行
-    // 基线），使制动在弱滑行区域也能可靠起作用。
-    //
-    // 错开混合区（2026-08-05）：模拟"先松油门、不够再刹车"的驾驶习惯，
-    // 油门和刹车分时输出（不共存）。混合区宽度 carla_throttle_brake_blend_
-    // 被劈成两半：
-    //   前半 [deadband, deadband+half]：只松油门（throttle 渐隐，brake=0）
-    //   后半 [deadband+half, deadband+width]：油门已归0，刹车渐入
-    // 避免对称混合区"油门刹车同时输出"的违和感，同时保留渐隐/渐入的
-    // 平滑过渡（无硬切换的油门瞬时归零）。
-    const double d = -drive_direction_acceleration;  // 减速需求（>0）
-    const double half_blend =
-      std::max(1.0e-3, 0.5 * carla_throttle_brake_blend_);
-    const double throttle_fade = clampValue(
-      (d - carla_acceleration_deadband_) / half_blend, 0.0, 1.0);
-    const double brake_fade = clampValue(
-      (d - carla_acceleration_deadband_ - half_blend) / half_blend,
-      0.0, 1.0);
-    brake = clampValue(
-      (d - brake_offset) / brake_gain, 0.0, 1.0) * brake_fade;
-    throttle = throttle2D(
-      is_forward, std::fabs(current_velocity),
-      drive_direction_acceleration) * (1.0 - throttle_fade);
-    // 停车阶段保证最小制动力，避免接近零速时滑行溜车。
-    if (target_stopped) {
-      brake = std::max(brake, 0.05);
-    }
-  } else if (!target_stopped) {
-    // 加速或保持速度 → 2D 油门查表 T(v,a)=T_hold(v)+a/G。
-    // T_hold(v) 随速度变化，避免一维仿射模型在巡航时的油门猎振。
-    throttle = throttle2D(
-      is_forward, std::fabs(current_velocity),
-      drive_direction_acceleration);
-  } else {
-    // 目标停车且车辆仍在缓慢移动、减速命令落在死区内时，
-    // 直接施加最小制动力，确保停稳而不是滑行。
+  } else if (target_stopped) {
+    // 只有真正的末端/段中停车请求才使用最低停车制动力。
     brake = 0.05;
+  } else {
+    const double speed = std::fabs(current_velocity);
+    const double coast = carlaCoastDeceleration(is_forward, speed);
+    throttle = throttle2D(is_forward, speed, drive_direction_acceleration);
+    // 制动只补足自然滑行以外的减速度，不能把总减速度再次全部映射成刹车。
+    const double extra_deceleration = std::max(
+      0.0, -drive_direction_acceleration - coast - brake_offset);
+    const double stopping_deceleration = is_forward ?
+      forward_stop_deceleration_ : reverse_coast_deceleration_;
+    const bool distance_protection = reference.requests_stop && speed > 1.0e-3 &&
+      speed * speed / (2.0 * stopping_deceleration) >= reference.remaining_distance;
+    // 实测弱制动在约0.5m/s可能使车辆提前停住，正常低速跟踪用驱动/滑行
+    // 调节。距离保护仍允许制动，不能为了平滑而压制必要的停车请求。
+    const double brake_authority = distance_protection ? 1.0 : clampValue(
+      (speed - carla_brake_release_speed_) /
+      (carla_brake_full_speed_ - carla_brake_release_speed_), 0.0, 1.0);
+    brake = clampValue(extra_deceleration / brake_gain, 0.0, 1.0) * brake_authority;
   }
 
   // 油门低通滤波（2026-08-05）：一阶低通平滑油门输出。倒车大转向时实际
@@ -382,13 +398,18 @@ bool OpenSpaceLongitudinalController::computeCarlaPedalCommand(
     if (throttle_lpf_valid_) {
       const double tau =
         1.0 / (2.0 * 3.141592653589793 * throttle_lpf_cutoff_hz_);
-      const double dt = controlPeriod();
       const double alpha = dt / (tau + dt);
       throttle = alpha * throttle + (1.0 - alpha) * throttle_lpf_value_;
     } else {
       throttle_lpf_valid_ = true;
     }
     throttle_lpf_value_ = throttle;
+  }
+
+  // 制动不经过油门低通；切入制动时清掉滤波残留，保证输出踏板互斥。
+  if (brake > 1.0e-6) {
+    throttle = 0.0;
+    throttle_lpf_value_ = 0.0;
   }
 
   command->velocity_target = reference.target_velocity;
@@ -434,6 +455,13 @@ bool OpenSpaceLongitudinalController::computeMotionReference(
     return false;
   }
 
+  if (output_mode_ == OutputMode::CARLA_PEDAL) {
+    // 优化点自带 a；无效输入不能进入 PI 或踏板映射，由外层执行停车保持。
+    for (const auto &point : points) {
+      if (!std::isfinite(point.x) || !std::isfinite(point.y) ||
+        !std::isfinite(point.v) || !std::isfinite(point.a)) return false;
+    }
+  }
   const std::size_t last_index = points.size() - 1;
   progress_index_ = std::min(progress_index_, last_index - 1);
   const auto &vehicle_position = input.location_data.location.pose.pose.position;
@@ -490,13 +518,44 @@ bool OpenSpaceLongitudinalController::computeMotionReference(
     remaining_distance += pointDistance(points[index], points[index + 1]);
   }
 
+  std::size_t first_stationary_candidate = completed_stationary_end_ + 1;
+  if (output_mode_ == OutputMode::CARLA_PEDAL && completed_stationary_end_ == 0) {
+    // 同位置的段首零速节点属于起步，不是必须再次停车的段中调轮事件。
+    while (first_stationary_candidate < last_index &&
+      std::fabs(points[first_stationary_candidate].v) <= 1.0e-3 &&
+      pointDistance(points.front(), points[first_stationary_candidate]) <= 1.0e-6) {
+      ++first_stationary_candidate;
+    }
+  }
+
+  double preview_distance = lookahead_distance_;
+  if (output_mode_ == OutputMode::CARLA_PEDAL) {
+    // 低速时同步缩短前视，避免在最后半米提前读取终点附近的极低速度。
+    preview_distance = std::min(lookahead_distance_,
+      std::fabs(currentSignedVelocity(input)) * carla_velocity_preview_time_);
+    const auto &start = points[projection_segment];
+    const auto &end = points[projection_segment + 1];
+    if (std::fabs(currentSignedVelocity(input)) <= stop_speed_tolerance_ &&
+      std::fabs(start.v) <= 1.0e-3 && std::fabs(end.v) > 1.0e-3) {
+      // 段首或调轮完成后，v=a=0 也可能是合法节点。仅起步时参考一小段
+      // 计划时间，避免零速、零预瞄互相锁住；不设置全程最低车速。
+      const double interval = end.relative_time - start.relative_time;
+      const double time = std::max(carla_velocity_preview_time_, nominal_control_period_);
+      if (std::isfinite(interval) && interval > 1.0e-6) {
+        preview_distance = std::max(preview_distance,
+          std::min(lookahead_distance_, pointDistance(start, end) *
+            std::min(1.0, time / interval)));
+      }
+    }
+  }
+
   // 按空间距离而不是轨迹点个数预瞄，避免轨迹采样疏密改变控制效果。
   std::size_t target_index = projection_segment + 1;
   double accumulated_distance =
     (1.0 - projection_ratio) *
     pointDistance(points[projection_segment], points[projection_segment + 1]);
   while (target_index < last_index &&
-    accumulated_distance < lookahead_distance_)
+    accumulated_distance < preview_distance)
   {
     accumulated_distance +=
       pointDistance(points[target_index], points[target_index + 1]);
@@ -565,9 +624,72 @@ bool OpenSpaceLongitudinalController::computeMotionReference(
       if (index < last_index) distance += pointDistance(points[index], points[index + 1]);
     }
 
+  }
+  if (output_mode_ == OutputMode::CARLA_PEDAL) {
+    const std::size_t preview_begin = target_index - 1;
+    const double length = pointDistance(points[preview_begin], points[target_index]);
+    double ratio = length > 1.0e-9 ? clampValue(
+      1.0 - (accumulated_distance - preview_distance) / length, 0.0, 1.0) : 1.0;
+    std::size_t reference_begin = preview_begin;
+    std::size_t reference_end = target_index;
+
+    // 预瞄不得越过尚未执行的段中零速事件。命中停车点但尚未接近时，
+    // 使用当前位置参考，避免提前取零速后停在停车点之外。
+    bool preview_reaches_stop = requests_stop && target_index == last_index;
+    bool near_stationary_stop = false;
+    for (std::size_t index = first_stationary_candidate;
+      index <= target_index && index < last_index; ++index) {
+      if (std::fabs(points[index].v) <= 1.0e-3) {
+        preview_reaches_stop = true;
+        double distance_to_stop = 0.0;
+        if (index > projection_segment) {
+          distance_to_stop = (1.0 - projection_ratio) *
+            pointDistance(points[projection_segment], points[projection_segment + 1]);
+          for (std::size_t i = projection_segment + 1; i < index; ++i) {
+            distance_to_stop += pointDistance(points[i], points[i + 1]);
+          }
+        }
+        near_stationary_stop = distance_to_stop <= 0.05;
+        break;
+      }
+    }
+    const double matched_speed = std::sqrt(std::max(0.0,
+      (1.0 - projection_ratio) * points[projection_segment].v * points[projection_segment].v +
+      projection_ratio * points[projection_segment + 1].v * points[projection_segment + 1].v));
+    const double preview_speed = std::sqrt(std::max(0.0,
+      (1.0 - ratio) * points[preview_begin].v * points[preview_begin].v +
+      ratio * points[target_index].v * points[target_index].v));
+    if (preview_reaches_stop ||
+      (std::fabs(currentSignedVelocity(input)) > matched_speed + stop_speed_tolerance_ &&
+      preview_speed > matched_speed)) {
+      reference_begin = projection_segment;
+      reference_end = projection_segment + 1;
+      ratio = projection_ratio;
+    }
+    const auto &start = points[reference_begin];
+    const auto &end = points[reference_end];
+    target_velocity = direction * std::sqrt(std::max(0.0,
+      (1.0 - ratio) * start.v * start.v + ratio * end.v * end.v));
+    // a 使用优化轨迹自带的有符号节点值，与速度在同一位置插值。
+    // 倒车的加速本来就是负 a，不得在这里再次乘方向；踏板层统一转换。
+    reference->target_acceleration = (1.0 - ratio) * start.a + ratio * end.a;
+    if (near_stationary_stop) {
+      target_velocity = 0.0;
+      reference->target_acceleration = 0.0;
+    }
+    if (std::fabs(currentSignedVelocity(input)) > matched_speed + stop_speed_tolerance_) {
+      reference->target_acceleration = direction * std::min(
+        direction * reference->target_acceleration, 0.0);
+    }
+  }
+  if (output_mode_ == OutputMode::IDEAL_ACCELERATION ||
+    output_mode_ == OutputMode::CARLA_PEDAL) {
+    const double speed = std::fabs(currentSignedVelocity(input));
+    const double segment_length =
+      pointDistance(points[projection_segment], points[projection_segment + 1]);
     // 优化器可能在段中停车调轮：先停稳，再等待实际转角到位，不能只靠空间预瞄跳过。
     if (!stationary_steering_active_ && speed <= stop_speed_tolerance_) {
-      for (std::size_t index = completed_stationary_end_ + 1; index < last_index; ++index) {
+      for (std::size_t index = first_stationary_candidate; index < last_index; ++index) {
         if (std::fabs(points[index].v) > 1.0e-3) continue;
         std::size_t end = index;
         while (end + 1 < last_index && std::fabs(points[end + 1].v) <= 1.0e-3 &&
@@ -580,7 +702,8 @@ bool OpenSpaceLongitudinalController::computeMotionReference(
           }
         }
         if (projection_segment <= end + 1 &&
-          distance_to_stop <= lookahead_distance_ + 0.05) {
+          distance_to_stop <= (output_mode_ == OutputMode::CARLA_PEDAL ?
+            0.05 : lookahead_distance_ + 0.05)) {
           stationary_steering_active_ = true;
           stationary_steering_end_ = end;
           stationary_steering_curvature_ = direction * points[end].kappa;
@@ -596,19 +719,43 @@ bool OpenSpaceLongitudinalController::computeMotionReference(
   }
   if (requests_stop || output_mode_ == OutputMode::VEHICLE) {
     // 随剩余距离收紧目标速度，并在末端小范围内明确下发零速。
-    // 减速能力用实测停车减速度（前进=forward_stop_deceleration 1.1，
-    // 倒车=max_deceleration 1.1），使目标速度包络与实际制动能力一致，
-    // 避免"刹停过早→距终点仍有余量→再启动"。
+    // 先保留原停车能力上界；CARLA再按低速可控减速度收紧舒适停车参考。
+    // 该参考不替代computeAccelerationCommand中的停车距离保护。
     const double stop_deceleration = output_mode_ == OutputMode::VEHICLE ?
       max_deceleration_ :
       (trajectory.is_forward_shift ? forward_stop_deceleration_ :
                                      max_deceleration_);
-    const double braking_limit = std::sqrt(
+    double braking_limit = std::sqrt(
       std::max(0.0, 2.0 * stop_deceleration * remaining_distance));
+    if (output_mode_ == OutputMode::CARLA_PEDAL && requests_stop &&
+      carla_brake_release_speed_ > 0.0) {
+      // 低速弱制动不可线性控制时，需要更长的柔和减速距离。仅限制末端参考，
+      // 远离末端仍使用LIOM的v/a；包络生效时同步调整a，保持速度与前馈一致。
+      const double gentle_deceleration = trajectory.is_forward_shift ?
+        carla_forward_terminal_deceleration_ : carla_reverse_terminal_deceleration_;
+      const double gentle_distance = carla_brake_release_speed_ * carla_brake_release_speed_ /
+        (2.0 * gentle_deceleration);
+      const double approach_deceleration = std::min(max_deceleration_, max_acceleration_);
+      const double feasible_limit = std::sqrt(2.0 * gentle_deceleration *
+        std::min(remaining_distance, gentle_distance) + 2.0 * approach_deceleration *
+        std::max(0.0, remaining_distance - gentle_distance));
+      braking_limit = std::min(braking_limit, feasible_limit);
+      if (feasible_limit < std::fabs(target_velocity)) {
+        reference->target_acceleration = -direction *
+          (remaining_distance <= gentle_distance ? gentle_deceleration : approach_deceleration);
+      }
+    }
+    if (output_mode_ == OutputMode::CARLA_PEDAL &&
+      braking_limit < std::fabs(target_velocity)) {
+      // 停车包络覆盖了速度参考时，不能继续叠加规划中的正向加速。
+      reference->target_acceleration = direction * std::min(
+        direction * reference->target_acceleration, 0.0);
+    }
     target_velocity = std::copysign(
       std::min(std::fabs(target_velocity), braking_limit), direction);
     if (remaining_distance <= 0.05) {
       target_velocity = 0.0;
+      if (output_mode_ == OutputMode::CARLA_PEDAL) reference->target_acceleration = 0.0;
     }
   }
 
@@ -727,26 +874,19 @@ double OpenSpaceLongitudinalController::throttle2D(
     return clampValue((drive_accel + offset) / std::max(1.0e-3, g), 0.0, 1.0);
   }
 
-  // 分段线性插值 T_hold(v)，速度区间外线性外推。
-  double t_hold = 0.0;
-  if (speed <= speed_table.front()) {
-    t_hold = hold_table.front();
-  } else if (speed >= speed_table.back()) {
-    t_hold = hold_table.back();
-  } else {
-    for (std::size_t i = 0; i + 1 < speed_table.size(); ++i) {
-      if (speed >= speed_table[i] && speed <= speed_table[i + 1]) {
-        const double denom = speed_table[i + 1] - speed_table[i];
-        const double ratio = denom > 1.0e-9 ?
-          (speed - speed_table[i]) / denom : 0.0;
-        t_hold = hold_table[i] +
-          ratio * (hold_table[i + 1] - hold_table[i]);
-        break;
-      }
-    }
-  }
-  return clampValue(
-    t_hold + drive_accel / std::max(0.1, gain), 0.0, 1.0);
+  return clampValue(tableValue(speed_table, hold_table, speed) +
+    drive_accel / std::max(0.1, gain), 0.0, 1.0);
+}
+
+double OpenSpaceLongitudinalController::carlaCoastDeceleration(
+  const bool is_forward, const double speed) const
+{
+  const auto &grid = is_forward ? forward_throttle_speed_table_ : reverse_throttle_speed_table_;
+  const auto &coast = is_forward ? forward_coast_deceleration_table_ : reverse_coast_deceleration_table_;
+  if (!coast.empty()) return tableValue(grid, coast, speed);
+  // 未提供实测滑行表时，由现有油门保持模型估计；不外推损坏的标定表。
+  const double gain = is_forward ? forward_throttle_gain_ : reverse_throttle_gain_;
+  return std::max(0.01, gain * throttle2D(is_forward, speed, 0.0));
 }
 
 double OpenSpaceLongitudinalController::controlPeriod()

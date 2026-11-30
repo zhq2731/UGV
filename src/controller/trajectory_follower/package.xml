@@ -28,6 +28,9 @@
   <build_depend>amathutils_lib</build_depend>
   <build_depend>third_party_controller</build_depend>
   <build_depend>platoon_common</build_depend>   
+  <test_depend>rostest</test_depend>
+  <test_depend>rosbag</test_depend>
+  <test_depend>rosgraph_msgs</test_depend>
   <export>
   </export>
 </package>

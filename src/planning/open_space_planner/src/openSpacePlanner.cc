@@ -1,8 +1,6 @@
 #include "hybrid_a_star/openSpacePlanner.h"
-#ifdef OPEN_SPACE_WITH_LIOM
 #include "hybrid_a_star/liom_grid.h"
 #include "hybrid_a_star/liom_optimizer.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -436,12 +434,6 @@ OpenSpacePlanner::OpenSpacePlanner(displayCallback callBack_):BasePlanner(callBa
     private_nh.param("liom_enabled", liom_enabled_, config_["liom_enabled"].as<bool>(false));
     private_nh.param("liom_time_budget_ms", liom_time_budget_ms_,
                      config_["liom_time_budget_ms"].as<double>(1000.0));
-#ifndef OPEN_SPACE_WITH_LIOM
-    if (liom_enabled_) {
-        ROS_WARN("[open_space] LIOM requested but not built; using original search-only mode");
-        liom_enabled_ = false;
-    }
-#endif
     if (liom_enabled_ && (!std::isfinite(liom_time_budget_ms_) || liom_time_budget_ms_ <= 0))
         throw std::invalid_argument("liom_time_budget_ms must be positive when LIOM is enabled");
 
@@ -1003,7 +995,6 @@ bool  OpenSpacePlanner::implement(double cur_time,const DiscretizedTrajectory pr
 		ROS_WARN_THROTTLE(2.0, "[open_space] search trajectory preparation failed");
 		return false;
 	}
-#ifdef OPEN_SPACE_WITH_LIOM
 	if (liom_enabled_) {
 		geometry_msgs::Pose2D grid_pose;
 		grid_pose.x = start_state.x(); grid_pose.y = start_state.y(); grid_pose.theta = start_state.z();
@@ -1034,7 +1025,6 @@ bool  OpenSpacePlanner::implement(double cur_time,const DiscretizedTrajectory pr
 			ROS_WARN("[open_space] using fully checked search fallback");
 		}
 	}
-#endif
 	for (auto &segment : segments) {
 		cached_segments_.push_back(std::move(segment));
 	}

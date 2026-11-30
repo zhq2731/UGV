@@ -35,7 +35,7 @@ search_collision_margin: 0.40
 # 交付前基础复核余量：优化结果和搜索回退轨迹统一使用，仍加扫掠补偿，单位 m。
 output_collision_margin: 0.20
 # 执行期和换段检查仍使用真实车身，不额外外扩。
-# 编译时需 OPEN_SPACE_BUILD_LIOM=ON；默认关闭，先验证后再用于闭环仿真。
+# LIOM 始终编译；此参数只控制运行时是否采用优化。
 liom_enabled: true
 # 一次多段优化的墙钟预算；迭代边界协作停止，不是硬实时中断。
 liom_time_budget_ms: 1000.0

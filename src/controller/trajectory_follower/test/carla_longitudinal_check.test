@@ -1,0 +1,11 @@
+<launch>
+  <arg name="bag_file" default=""/>
+  <arg name="output_file" default="/tmp/carla_longitudinal_replay.csv"/>
+  <rosparam ns="carla_longitudinal_check/replay"
+            file="$(find launch_node)/param/control/carla_cybertruck/open_space_controller.param.yaml"/>
+  <test test-name="carla_longitudinal_check" pkg="trajectory_follower"
+        type="carla_longitudinal_check" time-limit="90">
+    <param name="bag_file" value="$(arg bag_file)"/>
+    <param name="output_file" value="$(arg output_file)"/>
+  </test>
+</launch>

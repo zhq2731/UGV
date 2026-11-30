@@ -8,7 +8,7 @@ source "$liom_workspace_dir/devel/setup.bash"
 liom_view_dir="$(mktemp -d /tmp/ugv-liom-search-view-XXXXXX)"
 echo "独立构建与结果目录：$liom_view_dir"
 if ! cmake -S "$liom_package_dir" -B "$liom_view_dir/build" \
-    -DOPEN_SPACE_BUILD_LIOM=ON -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release \
+    -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release \
     > "$liom_view_dir/build.log" 2>&1 || \
    ! cmake --build "$liom_view_dir/build" --target liom_search_check -j2 \
     >> "$liom_view_dir/build.log" 2>&1; then

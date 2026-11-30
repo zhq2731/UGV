@@ -68,7 +68,7 @@ source /opt/ros/noetic/setup.bash
 source /home/zhq/UGV/devel/setup.bash
 liom_search_dir=$(mktemp -d /tmp/ugv-liom-search-check-XXXXXX)
 cmake -S /home/zhq/UGV/src/planning/open_space_planner -B "$liom_search_dir/build" \
-  -DOPEN_SPACE_BUILD_LIOM=ON -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release
+  -DPYTHON_EXECUTABLE=/usr/bin/python3 -DCMAKE_BUILD_TYPE=Release
 cmake --build "$liom_search_dir/build" --target liom_search_check liom_grid_check liom_segment_check -j2
 export LD_LIBRARY_PATH="$liom_search_dir/build/devel/lib:$LD_LIBRARY_PATH"
 "$liom_search_dir/build/devel/lib/open_space_planner/liom_search_check" \
@@ -176,7 +176,7 @@ python3 /home/zhq/UGV/src/planning/open_space_planner/scripts/plot_liom_search.p
 
 截至本小项仍只建立一次走廊；后续第四项补充了围绕每轮新解重建走廊的外层迭代。
 当时尚需完成走廊重建、正常规划接入、运行时预算/超时与失败回退，再做闭环仿真。
-`OPEN_SPACE_BUILD_LIOM` 默认仍为 OFF，UGV_real 未改，未提交 git；本项完成后停下汇报。
+当时仍采用按需构建；当前 LIOM 已始终构建。UGV_real 未改，未提交 git；本项完成后停下汇报。
 
 部署收尾：本项 8 个文件已同步至 `/home/zhq/UGV`，与上述测试副本逐文件一致，
 `git diff --check` 通过。实际运行 UGV 的 `run_liom_search_visualization.sh --no-show`
@@ -212,7 +212,7 @@ python3 /home/zhq/UGV/src/planning/open_space_planner/scripts/plot_liom_search.p
 同时检查后段失败不会抹掉前段求解耗时。当前仍是矩形模型的工程适配，不是论文完整复现。
 
 下一小步是正常规划链路接入及运行时预算/失败回退，之后再做闭环仿真。
-`OPEN_SPACE_BUILD_LIOM` 默认仍为 OFF，尚不能直接宣称在线运行或实车使用就绪。
+当时尚不能直接宣称在线运行或实车使用就绪；当前构建方式见第五阶段启用说明。
 
 本项验证：独立 Release 构建成功，segment/grid/search 三项 CTest 全通过（3/3，约 3.34 s）；
 低惩罚测试为 3 轮求解、3 次建框，最终安全；单轮耗尽和后段失败统计回归均通过。

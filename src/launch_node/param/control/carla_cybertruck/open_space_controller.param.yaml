@@ -16,7 +16,9 @@ open_space_gear_confirm_stable_cycles: 3
 open_space_segment_end_remaining_distance: 0.20
 open_space_segment_end_stable_duration: 1.0
 
+# CARLA 采用车速乘时间的连续预瞄；距离参数只限制最大预瞄距离。
 open_space_lookahead_distance: 0.5
+open_space_carla_velocity_preview_time: 0.1
 # 油门低通滤波截止频率(Hz)：平滑油门输出，抑制倒车大转向时实际速度v的
 # 物理波动经速度环放大导致的油门高频波动。5Hz滤掉vt阶梯(~7Hz)等高频、
 # 保留低频趋势；0=禁用。调低更平滑但响应更慢。
@@ -42,35 +44,34 @@ open_space_carla_reverse_throttle_acceleration_gain: 13.9301003409
 open_space_carla_forward_throttle_offset: 0.1997415547
 open_space_carla_reverse_throttle_offset: 2.2421886213
 
-# 2026-08-04 2D 油门标定：T(v,a) = T_hold(v) + a/G
-# T_hold(v) 为速度保持实测稳态油门；G 取之前干净标定的常数增益。
-# 优先用 2D 表；表缺失时回退到上面的仿射模型。
-# 2026-08-05 5km/h(=1.39 m/s)标定：速度表扩展至1.4。
-# 前进 T_hold(1.39)=0.0663、倒车 T_hold(1.39)=0.2481（速度保持法实测）。
-open_space_carla_forward_throttle_speed_table: [0.2, 0.4, 0.6, 0.8, 1.0, 1.4]
-open_space_carla_forward_throttle_hold_table: [0.024, 0.020, 0.031, 0.035, 0.045, 0.0663]
-open_space_carla_forward_throttle_gain: 8.0
-open_space_carla_reverse_throttle_speed_table: [0.2, 0.4, 0.6, 0.8, 1.0, 1.4]
-open_space_carla_reverse_throttle_hold_table: [0.105, 0.112, 0.146, 0.184, 0.190, 0.2481]
-open_space_carla_reverse_throttle_gain: 5.75
+# 2026-11-30 独立Cybertruck实测：速度保持取最后2秒平均，低速增益由
+# 有油门、无刹车的动态响应拟合。0.7m/s以上保留原高速保持标定端点。
+open_space_carla_forward_throttle_speed_table: [0.0, 0.15, 0.3, 0.5, 0.7, 1.0, 1.4]
+open_space_carla_forward_throttle_hold_table: [0.02448, 0.02448, 0.02840, 0.03253, 0.03552, 0.045, 0.0663]
+open_space_carla_forward_throttle_gain: 6.3206
+open_space_carla_reverse_throttle_speed_table: [0.0, 0.15, 0.3, 0.5, 0.7, 1.0, 1.4]
+open_space_carla_reverse_throttle_hold_table: [0.11601, 0.11601, 0.12826, 0.14556, 0.15421, 0.190, 0.2481]
+open_space_carla_reverse_throttle_gain: 7.8932
 
-# 2026-08-04 重新标定（当前 --ros-control 环境，Town06 平直路）。
-# 前进制动增益 ~8.0、倒车制动增益 ~5.3（m/s² 每单位踏板）。
-# offset 取 0：刹车直接提供请求减速度，不依赖滑行基线（滑行随位置漂移
-# ~0.1~1.9 m/s² 不可靠）。减速需求由错开 blend 的"后半段"进入刹车分支。
+# 零油门、零刹车滑行减速度，单位m/s²，速度坐标与对应油门表相同。
+# 前进约D=0.26*v，倒车低速约D=1.5*v；高速端为保守延伸。
+# 行车制动只补足滑行之外的减速度，不能再次施加完整的总减速度。
+open_space_carla_forward_coast_deceleration_table: [0.01, 0.039, 0.078, 0.130, 0.183, 0.261, 0.365]
+open_space_carla_reverse_coast_deceleration_table: [0.01, 0.225, 0.450, 0.750, 1.050, 1.500, 1.800]
 open_space_carla_forward_brake_deceleration_gain: 8.0
 open_space_carla_reverse_brake_deceleration_gain: 5.3
 open_space_carla_forward_brake_offset: 0.0
 open_space_carla_reverse_brake_offset: 0.0
-# 2026-08-04 死区从0.02加宽到0.06：段末减速时a_cmd在死区边界抖动会导致
-# 油门↔刹车分支瞬时切换，油门突降1帧。加宽后轻微减速由油门分支平滑处理。
-open_space_carla_acceleration_deadband: 0.06
-# 油门↔刹车混合区宽度（"错开"逻辑）：a越过死区(-0.06)后，减速需求在
-# [死区, 死区+0.5*blend] 内只松油门（油门渐隐、刹车=0），在
-# [死区+0.5*blend, 死区+blend] 内油门已归0、刹车渐入——模拟"先松油门、
-# 不够再刹车"的驾驶习惯，油门刹车分时输出。宽度0.4=松油门区到0.26、
-# 刹车区到0.46。设为0退化为纯硬切换。
-open_space_carla_throttle_brake_blend: 0.4
+
+# 0.05%～1%弱制动实测会在约0.5m/s附近出现突降。正常跟踪时，
+# 考虑反馈/执行延迟，0.85m/s以下退出行车制动，0.85～1.05m/s恢复制动权限。
+# 最终停车、原地调轮及停车距离保护不受此限制。
+open_space_carla_brake_release_speed: 0.85
+open_space_carla_brake_full_speed: 1.05
+# 末端参考按实测低速可控减速能力提前收紧，避免仍要求无法平顺执行的减速度。
+# 包络覆盖LIOM速度时同步使用包络加速度；其余位置仍直接使用LIOM点a。
+open_space_carla_forward_terminal_deceleration: 0.12
+open_space_carla_reverse_terminal_deceleration: 0.30
 open_space_carla_stop_brake_pedal: 2.0
 
 # 倒车自然滑行减速度（重新标定实测 1.4~2.0 m/s²，取 1.8）。
